@@ -1,0 +1,207 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String         @id @default(uuid())
+  name         String
+  email        String         @unique
+  passwordHash String
+  phone        String?
+  role         String         @default("CUSTOMER") // CUSTOMER, AGENT, ADMIN
+  isActive     Boolean        @default(true)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  ordersPlaced       Order[]             @relation("CustomerOrders")
+  ordersCreated      Order[]             @relation("CreatedByOrders")
+  deliveryAgent      DeliveryAgent?
+  rescheduleRequests RescheduleRequest[]
+  notifications      Notification[]
+  trackingActions    TrackingHistory[]
+}
+
+model Zone {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  code        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  areas          Area[]
+  agents         DeliveryAgent[]
+  pickupOrders   Order[]         @relation("PickupZone")
+  dropOrders     Order[]         @relation("DropZone")
+  fromRateCards  RateCard[]      @relation("FromZoneRateCards")
+  toRateCards    RateCard[]      @relation("ToZoneRateCards")
+}
+
+model Area {
+  id        String   @id @default(uuid())
+  zoneId    String
+  pinCode   String
+  areaName  String
+  city      String
+  state     String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  zone Zone @relation(fields: [zoneId], references: [id], onDelete: Cascade)
+
+  @@index([pinCode])
+  @@index([zoneId])
+}
+
+model RateCard {
+  id               String   @id @default(uuid())
+  name             String
+  zoneType         String   // INTRA, INTER
+  orderType        String   // B2B, B2C
+  baseRate         Float    // Base price in INR / currency
+  baseWeightLimit  Float    @default(0.5) // kg included in baseRate
+  perKgRate        Float    // Extra charge per kg above baseWeightLimit
+  codSurchargePct  Float    @default(0.0) // % fee on COD orders (e.g. 2.0 = 2%)
+  minCodFee        Float    @default(0.0) // Minimum flat COD fee
+  fromZoneId       String?  // Optional specific route zone
+  toZoneId         String?  // Optional specific route zone
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  fromZone Zone?   @relation("FromZoneRateCards", fields: [fromZoneId], references: [id])
+  toZone   Zone?   @relation("ToZoneRateCards", fields: [toZoneId], references: [id])
+  orders   Order[]
+}
+
+model DeliveryAgent {
+  id             String   @id @default(uuid())
+  userId         String   @unique
+  zoneId         String
+  vehicleType    String?  // Bike, Van, Truck, Scooter
+  vehicleNumber  String?
+  phone          String?
+  availability   String   @default("AVAILABLE") // AVAILABLE, BUSY, OFFLINE
+  currentLat     Float?
+  currentLng     Float?
+  maxCapacityKg  Float    @default(50.0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  zone           Zone     @relation(fields: [zoneId], references: [id])
+  assignedOrders Order[]
+}
+
+model Order {
+  id                 String   @id @default(uuid())
+  orderNumber        String   @unique // e.g. ORD-2026-0001
+  customerId         String
+  createdById        String
+  pickupAddress      String
+  pickupPinCode      String
+  pickupZoneId       String?
+  dropAddress        String
+  dropPinCode        String
+  dropZoneId         String?
+  lengthCm           Float
+  breadthCm          Float
+  heightCm           Float
+  actualWeightKg     Float
+  volumetricWeightKg Float
+  billableWeightKg   Float
+  orderType          String   // B2B, B2C
+  paymentType        String   // PREPAID, COD
+  rateCardId         String?
+  baseCharge         Float
+  weightCharge       Float    @default(0.0)
+  codSurcharge       Float    @default(0.0)
+  totalCharge        Float
+  status             String   @default("CREATED") // CREATED, ASSIGNED, PICKED_UP, IN_TRANSIT, OUT_FOR_DELIVERY, DELIVERED, FAILED, RESCHEDULED
+  assignedAgentId    String?
+  failureReason      String?
+  failureCount       Int      @default(0)
+  scheduledDate      String?  // ISO date string
+  preferredTimeSlot  String?
+  notes              String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  customer           User                @relation("CustomerOrders", fields: [customerId], references: [id])
+  createdBy          User                @relation("CreatedByOrders", fields: [createdById], references: [id])
+  pickupZone         Zone?               @relation("PickupZone", fields: [pickupZoneId], references: [id])
+  dropZone           Zone?               @relation("DropZone", fields: [dropZoneId], references: [id])
+  rateCard           RateCard?           @relation(fields: [rateCardId], references: [id])
+  assignedAgent      DeliveryAgent?      @relation(fields: [assignedAgentId], references: [id])
+  trackingHistory    TrackingHistory[]
+  rescheduleRequests RescheduleRequest[]
+  notifications      Notification[]
+
+  @@index([orderNumber])
+  @@index([customerId])
+  @@index([status])
+  @@index([assignedAgentId])
+}
+
+model TrackingHistory {
+  id        String   @id @default(uuid())
+  orderId   String
+  status    String
+  actorId   String?
+  actorName String?
+  actorRole String   // CUSTOMER, AGENT, ADMIN, SYSTEM
+  note      String?
+  location  String?
+  createdAt DateTime @default(now()) // Immutable timestamp
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([orderId])
+  @@index([createdAt])
+}
+
+model RescheduleRequest {
+  id                String   @id @default(uuid())
+  orderId           String
+  requestedById     String
+  preferredDate     String
+  preferredTimeSlot String?
+  reason            String?
+  status            String   @default("PENDING") // PENDING, APPROVED, REJECTED
+  reviewedById      String?
+  adminNotes        String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  order       Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  requestedBy User  @relation(fields: [requestedById], references: [id])
+
+  @@index([orderId])
+}
+
+model Notification {
+  id           String    @id @default(uuid())
+  userId       String?
+  orderId      String?
+  channel      String    // EMAIL, SMS
+  recipient    String
+  subject      String?
+  body         String
+  status       String    @default("SENT") // PENDING, SENT, FAILED
+  errorMessage String?
+  sentAt       DateTime? @default(now())
+  createdAt    DateTime  @default(now())
+
+  user  User?  @relation(fields: [userId], references: [id])
+  order Order? @relation(fields: [orderId], references: [id])
+
+  @@index([userId])
+  @@index([orderId])
+}
